@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<title>Trening Bieżnia — 30 dni</title>
+<style>
+:root{color-scheme:dark;--bg:#101820;--panel:#1b2732;--panel2:#243442;--text:#f2f5f7;--muted:#aebbc5;--accent:#65d6a6;--warn:#ffcc70;--danger:#ff7777}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:760px;margin:auto;padding:18px 15px 40px}
+h1{font-size:25px;margin:4px 0 5px}h2{font-size:18px;margin:0 0 12px}
+.sub{color:var(--muted);font-size:14px;margin-bottom:16px}
+.panel{background:var(--panel);border:1px solid #30414f;border-radius:16px;padding:15px;margin:13px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button{border:0;border-radius:11px;padding:12px 15px;background:var(--accent);color:#10251c;font-weight:750;font-size:15px}
+button.secondary{background:var(--panel2);color:var(--text);border:1px solid #435665}
+button.stop{background:var(--danger);color:#2b0808}
+button:disabled{opacity:.45}
+.status{color:var(--muted);font-size:13px;margin-top:9px}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{min-height:54px;padding:7px 2px;background:var(--panel2);border:1px solid #405361;border-radius:9px;color:var(--text);font-size:12px}
+.day strong{display:block;font-size:15px;margin-bottom:3px}
+.day.work{border-color:#438d70}.day.rest{opacity:.65}.day.selected{outline:2px solid var(--accent);background:#29463e}
+.legend{display:flex;gap:14px;color:var(--muted);font-size:12px;margin:9px 0}
+.big{font-size:34px;font-weight:800;letter-spacing:-1px}.muted{color:var(--muted)}
+.segment{display:flex;justify-content:space-between;border-bottom:1px solid #344653;padding:8px 0;font-size:14px}
+.segment:last-child{border:0}.tag{color:var(--accent);font-weight:700}
+input{width:80px;background:#101820;border:1px solid #506170;color:white;border-radius:8px;padding:8px}
+.note{font-size:13px;line-height:1.5;color:var(--muted)}
+#progress{height:9px;background:#344653;border-radius:9px;overflow:hidden;margin:10px 0}
+#bar{height:100%;width:0;background:var(--accent);transition:width .3s}
+@media(min-width:600px){main{padding-top:28px}.day{min-height:62px;font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Trening na bieżni — 30 dni</h1>
+<div class="sub">Kalendarz, gotowe treningi i sterowanie Bluetooth FTMS</div>
+
+<section class="panel">
+<h2>Połączenie z bieżnią</h2>
+<div class="row">
+<button id="connect">Połącz z bieżnią</button>
+<button class="secondary" id="disconnect" disabled>Rozłącz</button>
+</div>
+<div id="btstatus" class="status">Niepołączono. Włącz bieżnię i Bluetooth w telefonie.</div>
+</section>
+
+<section class="panel">
+<h2>Kalendarz treningów</h2>
+<div class="row" style="justify-content:space-between;margin-bottom:10px">
+<div class="muted" id="monthlabel">Plan 30 dni</div><div class="muted" id="daylabel"></div>
+</div>
+<div class="grid" id="calendar"></div>
+<div class="legend"><span>🟩 trening</span><span>⬛ regeneracja</span><span>Obecnie wybrany dzień ma obramowanie</span></div>
+</section>
+
+<section class="panel">
+<h2 id="workouttitle">Wybierz dzień</h2>
+<div class="muted" id="workoutdesc">Kliknij dzień w kalendarzu.</div>
+<div id="segments" style="margin-top:10px"></div>
+</section>
+
+<section class="panel">
+<h2>Trening automatyczny</h2>
+<div class="row" style="align-items:end">
+<div><div class="muted" style="font-size:12px">Prędkość limit (km/h)</div><input id="limit" type="number" min="3" max="9" step=".5" value="8"></div>
+<div style="flex:1"></div>
+<button id="start" disabled>Rozpocznij trening</button>
+<button class="stop" id="stop" disabled>ZATRZYMAJ</button>
+</div>
+<div class="big" id="speeddisplay" style="margin-top:14px">— km/h</div>
+<div class="muted" id="stage">Połącz bieżnię, aby uruchomić sterowanie.</div>
+<div id="progress"><div id="bar"></div></div>
+<div class="row" style="justify-content:space-between"><span class="muted" id="elapsed">00:00</span><span class="muted" id="remaining">—</span></div>
+</section>
+
+<section class="panel">
+<h2>Ważne</h2>
+<div class="note">Pierwszy plan jest zachowawczy: 5 dni aktywności i 2 dni regeneracji w tygodniu. Prędkości są propozycją, nie obowiązkiem — limit można obniżyć. Przed pierwszym automatycznym treningiem sprawdź, czy możesz szybko nacisnąć fizyczny przycisk STOP. Nie używaj aplikacji, jeśli bieżnia nie reaguje prawidłowo. Nie uruchamiaj treningu bez obecności przy urządzeniu.</div>
+</section>
+</main>
+<script>
+const FTMS='00001826-0000-1000-8000-00805f9b34fb';
+const CONTROL='00002ad9-0000-1000-8000-00805f9b34fb';
+let device=null,server=null,control=null,selected=0,runTimer=null,segments=[],segIndex=0,segStart=0,totalSeconds=0,elapsedBefore=0,running=false;
+const $=id=>document.getElementById(id);
+const days=['Nd','Pn','Wt','Śr','Cz','Pt','So'];
+// Każdy trening to lista [czas w sekundach, prędkość km/h, opis].
+const patterns=[
+[[300,4.0,'Rozgrzewka'],[1200,5.0,'Spokojny marsz'],[300,4.0,'Schłodzenie']],
+[[300,4.0,'Rozgrzewka'],[300,5.0,'Szybszy marsz'],[180,4.3,'Odpoczynek'],[300,5.2,'Szybszy marsz'],[180,4.3,'Odpoczynek'],[300,5.2,'Szybszy marsz'],[300,4.0,'Schłodzenie']],
+[[300,4.0,'Rozgrzewka'],[1500,5.0,'Równy marsz'],[300,4.0,'Schłodzenie']],
+[[300,4.0,'Rozgrzewka'],[360,5.4,'Żwawy marsz'],[180,4.2,'Lżej'],[360,5.4,'Żwawy marsz'],[180,4.2,'Lżej'],[360,5.4,'Żwawy marsz'],[300,4.0,'Schłodzenie']],
+[[300,4.0,'Rozgrzewka'],[1800,4.8,'Lekki trening regeneracyjny'],[300,4.0,'Schłodzenie']]
+];
+const descriptions=['Spokojny trening bazowy','Krótkie odcinki szybszego marszu','Równy, spokojny wysiłek','Interwały marszowe','Lekka regeneracja'];
+function patternFor(day){let week=Math.floor(day/7),idx=day%7;if(idx===5||idx===6)return null;let p=patterns[[0,1,2,3,4][idx]].map(x=>[...x]);let factor=week===0?1:week===1?1.04:week===2?1.08:1.1;p.forEach(s=>s[1]=Math.round(s[1]*factor*10)/10);if(week>=2&&idx===2)p[1][0]+=180;return p;}
+function render(){
+ $('calendar').innerHTML='';for(let i=0;i<30;i++){let p=patternFor(i),b=document.createElement('button');b.className='day '+(p?'work':'rest')+(i===selected?' selected':'');b.innerHTML='<strong>'+(i+1)+'</strong>'+(p?'Trening':'Odpoczynek');b.onclick=()=>{if(running)return;selected=i;render();};$('calendar').appendChild(b);}
+ let p=patternFor(selected);$('daylabel').textContent='Dzień '+(selected+1)+' / 30';
+ if(!p){$('workouttitle').textContent='Dzień '+(selected+1)+' — regeneracja';$('workoutdesc').textContent='Dzisiaj bez treningu na bieżni. Odpoczynek jest częścią planu.';$('segments').innerHTML='';$('start').disabled=true;segments=[];return;}
+ segments=p.map(x=>({duration:x[0],speed:x[1],label:x[2]}));let mins=Math.round(segments.reduce((a,s)=>a+s.duration,0)/60);
+ $('workouttitle').textContent='Dzień '+(selected+1)+' — '+descriptions[selected%7];
+ $('workoutdesc').textContent='Czas: około '+mins+' min. Prędkości można ograniczyć suwakiem limitu.';
+ $('segments').innerHTML=segments.map((s,i)=>'<div class="segment"><span>'+(i+1)+'. '+s.label+' · '+Math.floor(s.duration/60)+' min</span><span class="tag">'+s.speed.toFixed(1)+' km/h</span></div>').join('');
+ $('start').disabled=!control;
+}
+function status(t){$('btstatus').textContent=t;}
+async function connect(){
+ try{
+  if(!navigator.bluetooth){status('Ta przeglądarka nie obsługuje Web Bluetooth. Otwórz aplikację w Chrome na Androidzie.');return;}
+  device=await navigator.bluetooth.requestDevice({filters:[{services:[FTMS]}],optionalServices:[FTMS]});
+  device.addEventListener('gattserverdisconnected',()=>{control=null;server=null;running=false;clearInterval(runTimer);$('disconnect').disabled=true;$('start').disabled=true;$('stop').disabled=true;status('Połączenie przerwane.');});
+  server=await device.gatt.connect();let service=await server.getPrimaryService(FTMS);control=await service.getCharacteristic(CONTROL);
+  await control.startNotifications();control.addEventListener('characteristicvaluechanged',e=>{let v=e.target.value;if(v.byteLength>=3&&v.getUint8(0)===0x80){let result=v.getUint8(2);if(result!==1)status('Bieżnia odrzuciła polecenie (kod '+result+').');}});
+  $('disconnect').disabled=false;status('Połączono z '+(device.name||'bieżnią')+'.');render();
+ }catch(e){status('Nie udało się połączyć: '+e.message);}
+}
+async function command(bytes){if(!control)throw new Error('Brak połączenia Bluetooth');await control.writeValue(new Uint8Array(bytes));}
+async function requestControl(){await command([0x00]);await new Promise(r=>setTimeout(r,350));}
+async function setSpeed(kmh){let lim=Math.max(3,Math.min(9,Number($('limit').value)||8));let val=Math.min(kmh,lim);let raw=Math.round(val*100);await command([0x02,raw&255,(raw>>8)&255]);$('speeddisplay').textContent=val.toFixed(1)+' km/h';}
+async function start(){
+ if(!control||!segments.length)return;
+ try{await requestControl();await command([0x07]);running=true;segIndex=0;elapsedBefore=0;totalSeconds=segments.reduce((a,s)=>a+s.duration,0);await enterSegment();$('start').disabled=true;$('stop').disabled=false;runTimer=setInterval(tick,1000);}catch(e){status('Nie uruchomiono treningu: '+e.message);}
+}
+async function enterSegment(){let s=segments[segIndex];segStart=Date.now();await setSpeed(s.speed);$('stage').textContent=(segIndex+1)+'/'+segments.length+' — '+s.label;}
+async function tick(){
+ if(!running)return;let local=Math.floor((Date.now()-segStart)/1000),elapsed=elapsedBefore+local;
+ $('elapsed').textContent=fmt(elapsed);$('remaining').textContent='Pozostało '+fmt(Math.max(0,totalSeconds-elapsed));$('bar').style.width=Math.min(100,elapsed/totalSeconds*100)+'%';
+ if(local>=segments[segIndex].duration){elapsedBefore+=segments[segIndex].duration;segIndex++;if(segIndex>=segments.length){await stop(true);return;}try{await enterSegment();}catch(e){await stop(false);status('Błąd zmiany prędkości: '+e.message);}}
+}
+function fmt(s){return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
+async function stop(done=false){
+ running=false;clearInterval(runTimer);try{if(control){await command([0x08,0x01]);}}catch(e){}
+ $('start').disabled=!control||!segments.length;$('stop').disabled=true;$('stage').textContent=done?'Trening zakończony. Dobra robota.':'Trening zatrzymany.';if(done){$('bar').style.width='100%';$('remaining').textContent='Zakończono';}
+}
+$('connect').onclick=connect;$('disconnect').onclick=()=>{if(device?.gatt?.connected)device.gatt.disconnect();};
+$('start').onclick=start;$('stop').onclick=()=>stop(false);
+$('limit').onchange=()=>{let v=Number($('limit').value);if(!Number.isFinite(v)||v<3||v>9)$('limit').value=8;};
+render();
+</script>
+</body></html>
